@@ -255,9 +255,10 @@ R.manuals = async () => {
     toast(`${j.steps}단계 문서 매뉴얼 초안을 만들었습니다.`); location.hash = '#/edit/' + j.id;
   }) }, 'PDF로 새 문서 매뉴얼');
   page('매뉴얼',
-    isMgr() ? h('form', { class: 'row', onsubmit: act(async () => { const r = await API('manuals', 'POST', { title: t.value, category: cat.value, dept: dept.value, kind: kind.value }); location.hash = '#/edit/' + r.id; }) }, kind, t, cat, dept, h('button', { class: 'btn' }, '새 매뉴얼')) : null,
-    isMgr() ? h('div', { class: 'row' }, pdf, pdfBtn, h('a', { href: '#/folders', class: 'btn ghost' }, '폴더 관리')) : null,
-    h('div', { class: 'row' }, qbox, fSel, tagSel, h('label', {}, onlyStar, ' 즐겨찾기만')), list);
+    isMgr() ? h('details', { class: 'panel mk', open: !manuals.length }, h('summary', {}, '+ 새 매뉴얼 만들기'),
+      h('form', { class: 'row', onsubmit: act(async () => { const r = await API('manuals', 'POST', { title: t.value, category: cat.value, dept: dept.value, kind: kind.value }); location.hash = '#/edit/' + r.id; }) }, kind, t, cat, dept, h('button', { class: 'btn' }, '만들기')),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, '작업표준서(PDF·DOCX)로 시작:'), pdf, pdfBtn, h('a', { href: '#/folders', class: 'lnk' }, '폴더 관리'))) : null,
+    h('div', { class: 'row tbar' }, qbox, fSel, tagSel, h('label', { class: 'chk' }, onlyStar, ' 즐겨찾기만')), list);
 };
 
 const upload = (id, file, reason, bar, auto) => new Promise((ok, no) => {
@@ -275,8 +276,8 @@ R.edit = async id => {
   const scope = input({ value: m.scope || '', placeholder: '비우면 전체 공개, 부서명을 쉼표로 적으면 그 부서와 배정자만' });
   const owner = sel([['', '담당자 없음'], ...users.map(u => [u.id, u.name])], m.owner_id || '');
   const stat = sel([['draft', '초안'], ['review', '승인 중'], ['published', '공개'], ['archived', '보관(목록에서 숨김)']], m.status);
-  const info = h('form', { class: 'panel', onsubmit: act(async () => { await API('manuals/' + id, 'PUT', { title: title.value, category: cat.value, dept: dept.value, tags: tags.value, scope: scope.value, status: stat.value, owner_id: owner.value ? +owner.value : null }); toast('저장했습니다.'); R.edit(id); }) },
-    field('제목', title), field('분류', cat), field('부서', dept), field('태그', tags), field('공개 범위', scope), field('담당자', owner), field('상태', stat), h('button', { class: 'btn' }, '저장'), folderPick(m, folders));
+  const info = h('form', { class: 'panel fgrid', onsubmit: act(async () => { await API('manuals/' + id, 'PUT', { title: title.value, category: cat.value, dept: dept.value, tags: tags.value, scope: scope.value, status: stat.value, owner_id: owner.value ? +owner.value : null }); toast('저장했습니다.'); R.edit(id); }) },
+    field('제목', title), field('분류', cat), field('부서', dept), field('태그', tags), field('공개 범위', scope), field('담당자', owner), field('상태', stat), folderPick(m, folders), h('button', { class: 'btn' }, '저장'));
   const versions = m.versions.length ? table(['버전', '사유', '작성', '상태', '시각', ''], m.versions.map(x => ['v' + x.no, x.reason, x.author, x.state === 'ready' ? '완료' : x.state === 'failed' ? '실패: ' + x.error : '처리 중', x.created,
     x.state === 'ready' && x.file ? h('span', {}, h('a', { href: `api/versions/${x.id}/video`, target: '_blank' }, '보기'), ' · ', h('a', { href: `api/versions/${x.id}/download` }, '내려받기')) : ''])) : null;
   let up;
@@ -825,12 +826,23 @@ const tfaBox = () => {
 
 function nav() {
   const a = (href, t) => h('a', { href }, t);
-  const items = [a('#/home', isMgr() ? '현황' : '내 교육'), ...(isMgr() ? [a('#/my', '내 교육')] : []), a('#/manuals', '매뉴얼'), a('#/myskills', '내 스킬'), a('#/forms', '점검표'), ...(SAFETY ? [a('/voice', '근로자 의견·위험 신고')] : [a('#/records/hazard', '위험요인 신고'), a('#/records/opinion', '의견 제출')]), a('#/tasks', '개선 과제')];
-  if (isMgr()) items.push(a('#/approvals', '승인 대기'), a('#/plans', '작성 계획'), a('#/courses', '교육 과정'), a('#/skillmap', '스킬 맵'), a('#/skills', '교육 이수 현황'), a('#/education', '교육 기록'), a('#/usage', '활용 현황'), a('#/compare', '작업 분석'), a('#/reports', '보고서'), a('#/onboarding', '도입 관리'), a('#/folders', '폴더'), a('#/alerts', '이상 알림' + (ALERTS ? ` (${ALERTS})` : '')), ...(SAFETY ? [a('/', '안전보건 현황'), a('/duty', '중대재해 의무'), a('/search', '법령 검색'), a('/cases', '사고사례')] : [a('#/safety', '중대재해 의무')]), a('#/users', '사용자'), a('#/glossary', '용어 사전'), a('#/leads', '접수 내역'));
-  if (isAdmin()) items.push(a('#/audit', '접속 기록'), a('#/login', '로그인 설정'), a('#/security', '보안 설정'));
-  items.push(a('#/password', '계정'), h('button', { class: 'lnk', onclick: act(async () => { await API('logout', 'POST', {}); if ('caches' in window) await caches.delete('safeclip-offline'); location.href = 'login.html'; }) }, `로그아웃 (${ME.name})`));
-  navEl.replaceChildren(...items);
-  $$('a', navEl).forEach(x => x.classList.toggle('on', x.getAttribute('href') === location.hash.split('?')[0]));
+  const grp = (t, ...xs) => h('div', { class: 'ngrp' }, h('p', { class: 'nh' }, t), xs);
+  const cnt = n => n ? h('em', { class: 'ncnt' }, n) : null;
+  const M = isMgr(), groups = [
+    grp('교육', a('#/home', M ? '현황' : '내 교육'), M ? a('#/my', '내 교육') : null, a('#/manuals', '매뉴얼'), a('#/myskills', '내 스킬'), M ? [a('#/courses', '교육 과정'), a('#/skills', '교육 이수 현황'), a('#/education', '교육 기록')] : null),
+    grp('현장', a('#/forms', '점검표'), SAFETY ? a('/voice', '근로자 의견·위험 신고') : [a('#/records/hazard', '위험요인 신고'), a('#/records/opinion', '의견 제출')], a('#/tasks', '개선 과제'), M ? [h('a', { href: '#/alerts' }, '이상 알림', cnt(ALERTS)), a('#/compare', '작업 분석'), a('#/skillmap', '스킬 맵')] : null),
+    M ? grp('매뉴얼 관리', a('#/approvals', '승인 대기'), a('#/plans', '작성 계획'), a('#/folders', '폴더'), a('#/glossary', '용어 사전')) : null,
+    M ? grp('안전·보고', SAFETY ? [a('/', '안전보건 현황'), a('/duty', '중대재해 의무'), a('/search', '법령 검색'), a('/cases', '사고사례')] : a('#/safety', '중대재해 의무'), a('#/reports', '보고서'), a('#/usage', '활용 현황')) : null,
+    M ? grp('운영', a('#/users', '사용자'), a('#/onboarding', '도입 관리'), a('#/leads', '접수 내역'), isAdmin() ? [a('#/audit', '접속 기록'), a('#/login', '로그인 설정'), a('#/security', '보안 설정')] : null) : null,
+  ];
+  const tog = h('button', { class: 'ntog', 'aria-expanded': 'false', 'aria-controls': 'nbody', onclick: () => { const o = navEl.classList.toggle('open'); tog.setAttribute('aria-expanded', o); } }, '메뉴');
+  navEl.replaceChildren(h('div', { class: 'nbrand' }, h('a', { href: '#/home', class: 'nlogo' }, '세이프업'), tog),
+    h('div', { class: 'nbody', id: 'nbody' }, groups,
+      h('div', { class: 'nme' }, h('a', { href: '#/password', class: 'nwho' }, h('b', {}, ME.name), h('span', {}, { admin: '관리자', manager: '매니저', worker: '근로자' }[ME.role] || ME.role)),
+        h('button', { class: 'lnk', onclick: act(async () => { await API('logout', 'POST', {}); if ('caches' in window) await caches.delete('safeclip-offline'); location.href = 'login.html'; }) }, '로그아웃'))));
+  const cur = location.hash.split('?')[0] || '#/home';
+  $$('a', navEl).forEach(x => { const on = x.getAttribute('href') === cur && !x.classList.contains('nlogo'); x.classList.toggle('on', on); on ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); });
+  navEl.classList.remove('open');
 }
 
 async function go() {
