@@ -623,7 +623,7 @@ def report_data(frm, to, secs):
     if 'safety' in secs:
         h = P.cur_half(); rows = P.safety_rows(h)
         out.append(('safety', f'{h} 점검 {sum(1 for r in rows if r.get("status") == "done")}/{len(rows)}', ['조문', '항목', '상태', '증빙', '메모'],
-                    [[r['article'], r['title'], {'done': '완료', 'doing': '진행', 'todo': '미점검'}.get(r.get('status'), r.get('status') or '미점검'), r.get('evidence', ''), r.get('memo', '')] for r in rows]))
+                    [[r['article'], r['title'], {'done': '완료', 'doing': '진행', 'todo': '미점검'}.get(r.get('status'), r.get('status') or '미점검'), (lambda e: f"이수 {e['done']}/{e['total']}" if isinstance(e, dict) else (f'{e}건' if r.get('kind') else ''))(r.get('evidence')), r.get('memo', '')] for r in rows]))
     if 'tasks' in secs:
         rows = q('select t.created,t.title,u.name,t.status,t.due from tasks t left join users u on u.id=t.assignee_id where 1=1' + w('t.created') + ' order by t.created', a)
         out.append(('tasks', f'과제 {len(rows)}건', ['등록', '과제', '담당', '상태', '기한'], [[r['created'], r['title'], r['name'] or '', r['status'], r['due'] or ''] for r in rows]))
