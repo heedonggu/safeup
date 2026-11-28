@@ -1,6 +1,6 @@
 openpyxl==3.1.5
 reportlab
-pypdf==6.14.2
+pypdf==6.21.4
 python-docx
 edge-tts==7.3.1
 faster-whisper==1.2.1

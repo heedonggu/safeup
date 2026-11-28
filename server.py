@@ -20,6 +20,7 @@ def _read(name, make):
     p = os.path.join(DATA, name)
     if not os.path.exists(p):
         open(p, 'w').write(make())
+        os.chmod(p, 0o600)
     return open(p).read().strip()
 
 
@@ -51,7 +52,9 @@ def init_admin():
     salt = secrets.token_hex(16)
     x("insert into users(login,name,salt,hash,role) values('admin','관리자',?,?,'admin')", (salt, pw_hash(pw, salt)))
     if not os.environ.get('ADMIN_PASSWORD'):
-        open(os.path.join(DATA, 'admin_initial_password.txt'), 'w').write(pw)
+        _pwf = os.path.join(DATA, 'admin_initial_password.txt')
+        open(_pwf, 'w').write(pw)
+        os.chmod(_pwf, 0o600)
         print('관리자 초기 비밀번호를 data/admin_initial_password.txt 에 저장했습니다.')
 
 
