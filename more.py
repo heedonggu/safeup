@@ -745,7 +745,7 @@ def mail_loop():
     """SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_FROM 과 비밀번호 환경변수가 있으면 하루 한 번 기한 알림 메일을 보낸다."""
     import smtplib
     from email.message import EmailMessage
-    DB.execute('create table if not exists notice_log(user_id int, day text, primary key(user_id, day))'); DB.commit()
+    x('create table if not exists notice_log(user_id int, day text, primary key(user_id, day))')  # 잠금 없이 저장하면 시작 때 다른 저장과 겹쳐 서버가 죽는다
     while True:
         try:
             if os.environ.get('SMTP_HOST'):
