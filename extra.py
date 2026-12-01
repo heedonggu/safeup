@@ -24,6 +24,24 @@ for t, col, decl in [('manuals', 'folder_id', 'int'), ('quiz', 'step_ord', 'int'
                      ('users', 'perms', "text default ''")]:
     if col not in [r[1] for r in DB.execute(f'pragma table_info({t})').fetchall()]:
         DB.execute(f'alter table {t} add column {col} {decl}')
+# 승인받은(또는 승인 중인) 내용을 바꾸면 승인을 취소하고, 승인 필수일 때는 검토로 내린다. 저장 경로가 여럿이라 DB에서 한 번에 막는다.
+_POLICY = "coalesce((select v from settings where k='approval_required'),'0')='1'"
+
+
+def _revoke(mid, vid):
+    return f"""update approvals set status='cancel' where manual_id={mid} and coalesce(version_id,{vid})={vid} and (status='wait' or (status='ok' and {_POLICY}));
+update manuals set status='review' where id={mid} and status='published' and {_POLICY};"""
+
+
+for _t in ('steps', 'subs', 'annotations', 'step_i18n', 'quiz', 'manual_i18n'):
+    for _op in ('insert', 'update', 'delete'):
+        _r = 'old' if _op == 'delete' else 'new'
+        _mid, _vid = f'(select id from manuals where current_version={_r}.version_id)', f'{_r}.version_id'
+        if _t in ('quiz', 'manual_i18n'):
+            _mid, _vid = f'{_r}.manual_id', f'(select current_version from manuals where id={_r}.manual_id)'
+        DB.executescript(f'drop trigger if exists revoke_{_t}_{_op}; create trigger revoke_{_t}_{_op} after {_op} on {_t} begin {_revoke(_mid, _vid)} end;')
+DB.executescript(f'''drop trigger if exists revoke_manual; create trigger revoke_manual after update of title,current_version on manuals
+when old.current_version is not null and (old.title is not new.title or old.current_version is not new.current_version) begin {_revoke('new.id', 'new.current_version')} end;''')
 DB.commit()
 
 # ---------- 100개 이상 언어 ----------
@@ -504,10 +522,10 @@ def export_get(c, vid):
 PERMS = {'manual_edit': '매뉴얼 만들기·편집', 'approve': '승인', 'assign': '교육 배정', 'reports': '현황·리포트 보기',
          'forms': '점검표 관리', 'safety': '중대재해 의무 관리', 'skills': '스킬 평가', 'onboarding': '도입 관리'}
 PERM_RULES = [  # (권한, 방법, 경로 정규식). 관리자 이상에게만 적용(근로자는 원래 못 하는 일)
-    ('manual_edit', 'POST|PUT|DELETE', r'/api/(manuals(/\d+)?(/(versions|docversion|quiz|folder|standard))?|versions/\d+/.*|images|ai/(outline|manual|course)|glossary.*|folders.*|revisions/\d+/restore)$'),
+    ('manual_edit', 'POST|PUT|DELETE', r'/api/(manuals(/\d+)?(/(versions|docversion|quiz|folder|standard|approval))?|versions/\d+/(?!progress$).*|courses(/\d+)?|plans(/\d+)?|images|ai/(outline|manual|course)|glossary.*|folders.*|revisions/\d+/restore)$'),
     ('approve', 'POST', r'/api/approvals/\d+$'),
     ('assign', 'POST', r'/api/(manuals|courses)/\d+/assign$'),
-    ('reports', 'GET', r'/api/(matrix|unfinished|completions|usage|dashboard|report|courses/\d+/report|manuals/\d+/report).*'),
+    ('reports', 'GET', r'/api/(matrix|unfinished|completions|usage|dashboard|report|courses/\d+/report|manuals/\d+/report|forms/\d+/report|skills/matrix|skills/user/).*'),
     ('forms', 'POST|PUT|DELETE', r'/api/(forms.*|submissions/\d+/review|ai/checklist)$'),
     ('safety', 'PUT|GET', r'/api/safety.*'),
     ('skills', 'POST|PUT|DELETE', r'/api/skills(/\d+|/eval|/plan)?$'),

@@ -122,7 +122,7 @@ def profile(k, code, st):
         raise OAuthError('로그인 제공자와 통신하지 못했습니다.')
     if k == 'sso':
         email = (me.get('email') or me.get('preferred_username') or me.get('upn') or '').lower()
-        return str(me['sub']), email, bool(me.get('email_verified', True) and email), me.get('name') or email or '회사 사용자'
+        return str(me['sub']), email, bool(me.get('email') and me.get('email_verified') in (True, 'true')), me.get('name') or email or '회사 사용자'
     if k == 'google':
         return str(me['sub']), (me.get('email') or '').lower(), bool(me.get('email_verified')), me.get('name') or me.get('email') or 'Google 사용자'
     if k == 'kakao':

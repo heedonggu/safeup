@@ -23,7 +23,7 @@ class Prov(BaseHTTPRequestHandler):
         if u.path.endswith('/me'):
             who = json.loads(base64.b64decode(self.headers['Authorization'].split()[1]))
             if k in ('google', 'sso'):
-                body = {'sub': who['sub'], 'email': who['email'], 'email_verified': who['v'], 'name': who['name']}
+                body = {'sub': who['sub'], 'email': who['email'], **({} if who['v'] is None else {'email_verified': who['v']}), 'name': who['name']}
             elif k == 'kakao':
                 body = {'id': int(who['sub']), 'kakao_account': {'email': who['email'], 'is_email_valid': True, 'is_email_verified': who['v'], 'profile': {'nickname': who['name']}}}
             else:
@@ -156,6 +156,8 @@ try:
     st = o.j('/api/settings/login'); sp = [p for p in st['providers'] if p['id'] == 'sso'][0]; ok(sp['domain'] == 'pkc.co.kr' and sp['sso_label'] == '피케이건설 계정' and sp['label'] == '피케이건설 계정', f'sso settings {sp}')
     o.j(f"/api/users/{[u for u in o.j('/api/users')['users'] if u['email'] == 'park@pkc.co.kr'][0]['id']}", {'active': False}, 'PUT')
     ok('err=' in S().social('sso', {'sub': 'oid-1', 'email': 'park@pkc.co.kr', 'v': True, 'name': '박현장'}), 'deactivated sso blocked')
+    ok('err=' in S().social('sso', {'sub': 'oid-3', 'email': 'owner@example.com', 'v': None, 'name': '사칭'}), 'sso without email_verified is not linked')
+    ok('err=' in S().social('sso', {'sub': 'oid-4', 'email': 'new@pkc.co.kr', 'v': 'false', 'name': '사칭'}), 'sso email_verified string false is not trusted')
     # 11 2단계 인증을 켠 계정은 소셜만으로 못 들어옴
     import sqlite3; d = sqlite3.connect(os.path.join(tmp, 'app.db')); d.execute("update users set totp='JBSWY3DPEHPK3PXP' where id=(select user_id from oauth_links where sub='n-lee')"); d.commit(); d.close()
     url = S().social('naver', {'sub': 'n-lee', 'email': 'x', 'v': False, 'name': '이'}); ok('err=' in url, '2fa blocks social-only login')
