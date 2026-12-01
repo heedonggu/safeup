@@ -242,7 +242,7 @@ def skill_cells(dept=''):
 @route('GET', r'/api/skills/matrix', 'manager')
 def skill_matrix(c):
     us, sk, cells = skill_cells(c.arg('dept'))
-    return {'users': us, 'skills': [{'id': k['id'], 'name': k['name'], 'category': k['category']} for k in sk], 'cells': cells, 'levels': LEVELS,
+    return {'users': us, 'skills': [{'id': k['id'], 'name': k['name'], 'category': k['category'], 'manual_ids': json.loads(k['manual_ids'])} for k in sk], 'cells': cells, 'levels': LEVELS,
             'milestones': q('select p.due,p.target,u.name,k.name skill from skill_plans p join users u on u.id=p.user_id join skills k on k.id=p.skill_id where u.active=1 order by p.due')}
 
 
@@ -413,7 +413,7 @@ def tts(c, vid):
 @route('GET', r'/api/versions/(\d+)/narration')
 def narration(c, vid):
     version_for(c, vid)
-    r = need(one('select file from narrations where version_id=? and lang=?', (vid, c.arg('lang', 'ko'))))
+    r = need(one('select file from narrations where version_id=? and lang=? and not stale', (vid, c.arg('lang', 'ko'))))
     c.h.send(200, open(os.path.join(VIDEOS, r['file']), 'rb').read(), 'audio/mp4')
     return Done
 
@@ -564,9 +564,9 @@ def setting(k, default=''):
     return r['v'] if r else default
 
 
-def ip_allowed(ip):
+def ip_allowed(ip, rules=None):
     import ipaddress
-    rules = [r.strip() for r in setting('allowed_ips').split(',') if r.strip()]
+    rules = [r.strip() for r in (setting('allowed_ips') if rules is None else rules).split(',') if r.strip()]
     if not rules:
         return True
     try:
@@ -590,10 +590,9 @@ def sec_put(c):
             ipaddress.ip_network(r, strict=False)
         except ValueError:
             raise E(400, f'IP 형식이 올바르지 않습니다: {r}')
-    x('insert or replace into settings(k,v) values(?,?)', ('allowed_ips', v))
-    if not ip_allowed(c.h.ip()):
-        x('insert or replace into settings(k,v) values(?,?)', ('allowed_ips', ''))
+    if not ip_allowed(c.h.ip(), v):  # 저장 전에 확인해야 거절돼도 기존 제한이 남는다
         raise E(400, f'지금 접속한 IP({c.h.ip()})가 목록에 없어 저장하지 않았습니다.')
+    x('insert or replace into settings(k,v) values(?,?)', ('allowed_ips', v))
     c.log('ip_rules', v)
     return {'ok': True}
 
@@ -746,7 +745,7 @@ def mail_loop():
     """SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_FROM 과 비밀번호 환경변수가 있으면 하루 한 번 기한 알림 메일을 보낸다."""
     import smtplib
     from email.message import EmailMessage
-    DB.execute('create table if not exists notice_log(user_id int, day text, primary key(user_id, day))'); DB.commit()
+    x('create table if not exists notice_log(user_id int, day text, primary key(user_id, day))')  # 잠금 없이 저장하면 시작 때 다른 저장과 겹쳐 서버가 죽는다
     while True:
         try:
             if os.environ.get('SMTP_HOST'):

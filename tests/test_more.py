@@ -117,7 +117,7 @@ try:
     d = g.j(f'/api/manuals/{did}'); ok(d['kind'] == 'doc' and d['version']['state'] == 'ready', 'doc manual')
     g.j('/api/images', raw=b'not image', want=400)
     img = g.j('/api/images', raw=PNG)['image']
-    ok(w.r(f'/api/images/{img}')[0] == 200 and S().r(f'/api/images/{img}')[0] == 401, 'image auth')
+    ok(w.r(f'/api/images/{img}')[0] == 404 and S().r(f'/api/images/{img}')[0] == 401, 'image auth')  # 미공개 그림은 근로자 차단
     g.j(f"/api/versions/{d['current_version']}/steps", dict(steps=[dict(title='전원 차단', note='메인 차단기를 내린다', image=img), dict(title='잠금', warn='꼬리표 부착', image='../x.png')]), 'PUT', want=400)
     g.j(f"/api/versions/{d['current_version']}/steps", dict(steps=[dict(title='전원 차단', note='메인 차단기를 내린다', image=img), dict(title='잠금', warn='꼬리표 부착')]), 'PUT')
     v2 = g.j(f'/api/manuals/{did}/docversion', dict(reason='잠금 절차 보강'))['version_id']
@@ -126,6 +126,7 @@ try:
     g.j(f'/api/manuals/{did}', dict(status='published', scope='생산'), 'PUT')
     ok([m['id'] for m in w.j('/api/manuals')['manuals']] == [did] and not w2.j('/api/manuals')['manuals'], 'scope list')
     w2.j(f'/api/manuals/{did}', want=404)
+    ok(w.r(f'/api/images/{img}')[0] == 200 and w2.r(f'/api/images/{img}')[0] == 404, 'image scope')
     w.j(f'/api/manuals/{did}/bookmark', dict(on=True)); ok(w.j('/api/manuals')['manuals'][0]['bookmarked'], 'bookmark')
     w.j(f'/api/manuals/{did}/bookmark', dict(on=False)); ok(not w.j(f'/api/manuals/{did}')['bookmarked'], 'unbookmark')
     g.j(f'/api/manuals/{did}/assign', dict(user_ids=[ids['w2']])); ok(w2.j(f'/api/manuals/{did}')['id'] == did, 'assigned outside scope can see')

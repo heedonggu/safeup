@@ -425,7 +425,10 @@ def version(vid):
 
 def version_for(c, vid):
     v = version(vid)
-    can_see(c, need(one('select * from manuals where id=?', (v['manual_id'],))))
+    m = need(one('select * from manuals where id=?', (v['manual_id'],)))
+    can_see(c, m)
+    if v['id'] != m['current_version'] and not role_ok(c.u, 'manager'):  # 근로자는 배포된 버전만 본다
+        raise E(404, '찾을 수 없습니다.')
     return v
 
 
