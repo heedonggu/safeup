@@ -534,6 +534,8 @@ def asr_job(vid):
         if r.returncode:
             raise RuntimeError(r.stderr[-300:])
         segs = json.loads(r.stdout)
+        for f in BEFORE_SAVE:
+            f('subs:ko', vid, None)
 
         def w(db):
             db.execute("delete from subs where version_id=? and lang='ko'", (vid,))
@@ -559,6 +561,11 @@ def trans_job(vid, lang):
         for r in src:
             t = ollama(f'Translate this Korean workplace-safety subtitle into {LANGS[lang]}. Output only the translation, nothing else.\n\n{r["text"]}')
             rows.append((vid, lang, r['ord'], r['start'], r['end'], t.splitlines()[0] if t else ''))
+        gaps = sum(1 for r, s in zip(rows, src) if s['text'].strip() and not r[5].strip())
+        if gaps:  # 빈 번역을 성공으로 저장하지 않는다
+            raise RuntimeError(f'번역이 비어 있는 자막 {gaps}줄 — 다시 실행하세요.')
+        for f in BEFORE_SAVE:
+            f('subs:' + lang, vid, None)
 
         def w(db):
             db.execute('delete from subs where version_id=? and lang=?', (vid, lang))
@@ -770,6 +777,9 @@ def quiz_put(c, mid):
         so = r.get('step_ord')
         clean.append((mid, i, s(r, 'question', 500, True), json.dumps(opts, ensure_ascii=False), a, int(so) if isinstance(so, int) or str(so).isdigit() else None))
 
+    for f in BEFORE_SAVE:
+        f('quiz', one('select current_version v from manuals where id=?', (mid,))['v'], c.u['id'])
+
     def w(db):
         db.execute('delete from quiz where manual_id=?', (mid,))
         db.executemany('insert into quiz(manual_id,ord,question,options,answer,step_ord) values(?,?,?,?,?,?)', clean)
@@ -805,6 +815,7 @@ def course_assign(c, cid):
     u = targets(c.d)
     for m in items:
         assign_to(m['id'], u, s(c.d, 'due', 10))
+    many(lambda db: db.executemany('insert or ignore into course_users values(?,?)', [(int(cid), i) for i in u]))  # 과정 등록은 개별 매뉴얼 배정과 따로 남긴다
     c.log('course_assign', f'{cid}:{len(u)}')
     return {'assigned': len(u), 'manuals': len(items)}
 
@@ -919,6 +930,8 @@ def tasks(c):
 @route('POST', r'/api/tasks', 'manager')
 def task_new(c):
     mid = c.d.get('manual_id') or None
+    if c.d.get('retrain_user_ids') and c.u['role'] != 'admin' and 'assign' in (c.u.get('perms') or '').split(','):
+        raise E(403, '교육 배정 권한이 없습니다.')
     tid = x('insert into tasks(title,manual_id,assignee_id,due,note_id) values(?,?,?,?,?)', (s(c.d, 'title', 300, True), mid, c.d.get('assignee_id') or None, s(c.d, 'due', 10), c.d.get('note_id')))
     retrain = c.d.get('retrain_user_ids') or []
     if retrain and mid:

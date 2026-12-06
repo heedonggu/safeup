@@ -139,6 +139,7 @@ try:
     cid = a.j('/api/courses', {'title': '신규 입문', 'manual_ids': [mid]})['id']
     a.j(f'/api/courses/{cid}', {'title': '신규 근로자 입문', 'manual_ids': [dm, mid]}, 'PUT')
     ok([i['id'] for i in a.j('/api/courses')['courses'][0]['items']] == [dm, mid], 'course reorder')
+    a.j(f'/api/manuals/{mid}/assign', {'user_ids': [uid['mgr']]})  # 개별 배정만 된 사람
     a.j(f'/api/courses/{cid}/assign', {'user_ids': [uid['w1'], uid['w2']]})
     rp = a.j(f'/api/courses/{cid}/report'); ok(len(rp['rows']) == 2 and [r for r in rp['rows'] if r['name'] == '김근로'][0]['cells'][1] == 'done', f'course report {rp}')
     c, b, _ = a.r(f'/api/courses/{cid}/report.xlsx'); ok(c == 200 and b[:2] == b'PK', 'course xlsx')
@@ -182,6 +183,7 @@ try:
         time.sleep(1)
     a.j('/api/settings/policy', {'approval_required': False}, 'PUT'); a.j(f'/api/manuals/{mid}', {'status': 'published'}, 'PUT')
     # 12-2 근로자는 배포된 버전만, 이전 버전 번호로는 못 본다
+    w1.j(f'/api/images/{img}', want=404)  # 예전 버전에만 남은 그림
     w1.j(f'/api/versions/{nv}/steps'); w1.j(f'/api/versions/{vid}/steps', want=404); w1.j(f'/api/versions/{vid}/video', want=404); a.j(f'/api/versions/{vid}/steps')
     # 12-3 내 IP가 빠진 목록은 거절하고 기존 제한을 지킨다
     a.j('/api/settings/security', {'allowed_ips': '127.0.0.0/8'}, 'PUT'); a.j('/api/settings/security', {'allowed_ips': '10.9.9.9'}, 'PUT', want=400)
@@ -190,7 +192,8 @@ try:
     sk = a.j('/api/skills', {'name': '연결', 'manual_ids': [dm]})['id']; ok([k['manual_ids'] for k in a.j('/api/skills/matrix')['skills'] if k['id'] == sk] == [[dm]], 'matrix keeps manual ids'); a.j(f'/api/skills/{sk}', method='DELETE')
     db.execute("insert or replace into narrations(version_id,lang,file,stale) values(?,?,?,1)", (nv, 'ko', 'x.m4a')); db.commit(); a.j(f'/api/versions/{nv}/narration', want=404)
     # 13 세부 권한: 관리자에게서 매뉴얼 편집·보고서를 막는다
-    a.j(f"/api/users/{uid['mgr']}/perms", {'denied': ['manual_edit', 'reports']}, 'PUT')
+    a.j(f"/api/users/{uid['mgr']}/perms", {'denied': ['manual_edit', 'reports', 'assign']}, 'PUT')
+    m_.j('/api/tasks', {'title': '재교육', 'manual_id': mid, 'retrain_user_ids': [uid['w1']]}, want=403); m_.j(f'/api/manuals/{mid}/assign', {'user_ids': [uid['w1']]}, want=403)
     m_.j('/api/manuals', {'title': 'x'}, want=403); m_.j('/api/usage', want=403); m_.j('/api/report.pdf', want=403)
     m_.j('/api/courses', {'title': 'x', 'manual_ids': [mid]}, want=403); m_.j(f'/api/courses/{cid}', {'manual_ids': [mid]}, 'PUT', want=403); m_.j(f'/api/courses/{cid}', method='DELETE', want=403)
     m_.j('/api/skills/matrix', want=403); m_.j('/api/skills/matrix.xlsx', want=403); m_.j(f"/api/skills/user/{uid['w1']}", want=403); m_.j('/api/skills/me')

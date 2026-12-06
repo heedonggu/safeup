@@ -1,7 +1,7 @@
 """원작 서비스 기능 체크리스트 외부 채점(코덱스 2026-11-09)에서 빠지거나 부분이던 기능.
 100개 언어·문서 글 번역, 개정 이력·되돌리기, 단계별 확인 테스트 기록, 폴더 분류, 과정 편집·진행 리포트, PDF→매뉴얼·과정 자동 생성,
 업로드 후 자막·단계 자동, 자막·도형을 입힌 영상 내보내기, 승인 필수 배포, 사용자별 세부 권한, 조직 SSO, 도입 지원(목표·계획·정기 점검), 보고서."""
-import io, json, os, re, subprocess, threading, uuid
+import io, json, math, os, re, struct, subprocess, threading, uuid, zlib
 from datetime import date
 
 import product as P
@@ -100,6 +100,8 @@ def snapshot(kind, vid, uid):
         rows = q('select ord,start,end,title,note,warn,image from steps where version_id=? order by ord', (vid,))
     elif kind.startswith('subs:'):
         rows = q('select ord,start,end,text,confirmed from subs where version_id=? and lang=? order by ord', (vid, kind[5:]))
+    elif kind == 'quiz':  # 퀴즈는 매뉴얼 단위라 그 버전의 매뉴얼 것을 남긴다
+        rows = q('select ord,question,options,answer,step_ord from quiz where manual_id=(select manual_id from versions where id=?) order by ord', (vid,))
     else:
         rows = q('select start,end,kind,x,y,w,h,color,text from annotations where version_id=? order by start', (vid,))
     if rows:
@@ -130,11 +132,20 @@ def restore(c, rid):
             db.execute('delete from subs where version_id=? and lang=?', (vid, kind[5:]))
             db.executemany('insert into subs(version_id,lang,ord,start,end,text,confirmed) values(?,?,?,?,?,?,?)',
                            [(vid, kind[5:], d['ord'], d['start'], d['end'], d['text'], d['confirmed']) for d in rows])
+            db.execute('update narrations set stale=1 where version_id=? and lang=?', (vid, kind[5:]))
+        elif kind == 'quiz':
+            mid = db.execute('select manual_id from versions where id=?', (vid,)).fetchone()[0]
+            db.execute('delete from quiz where manual_id=?', (mid,))
+            db.executemany('insert into quiz(manual_id,ord,question,options,answer,step_ord) values(?,?,?,?,?,?)',
+                           [(mid, d['ord'], d['question'], d['options'], d['answer'], d['step_ord']) for d in rows])
         else:
             db.execute('delete from annotations where version_id=?', (vid,))
             db.executemany('insert into annotations(version_id,start,end,kind,x,y,w,h,color,text) values(?,?,?,?,?,?,?,?,?,?)',
                            [(vid, d['start'], d['end'], d['kind'], d['x'], d['y'], d['w'], d['h'], d['color'], d['text']) for d in rows])
     many(w); c.log('revision_restore', f'{vid}:{kind}')
+    if kind.startswith('subs:'):
+        for f in P.AFTER_SUBS:
+            f(vid, kind[5:], int(bool(rows) and all(d['confirmed'] for d in rows)), c.u['id'])
     return {'ok': True}
 
 
@@ -160,6 +171,9 @@ def steps_trans_job(vid, lang):
                 out[it['i']] = d
         rows = [(vid, r['ord'], lang, str(out[r['ord']].get('title') or '')[:200], str(out[r['ord']].get('note') or '')[:4000], str(out[r['ord']].get('warn') or '')[:500]) for r in src]
         title = str(out[-1].get('title') or m['title'])[:200]
+        gaps = sum(1 for r, t in zip(src, rows) for f, k in (('title', 3), ('note', 4), ('warn', 5)) if (r[f] or '').strip() and not t[k].strip())
+        if gaps:  # 빠진 칸을 빈 글로 저장하지 않는다
+            raise RuntimeError(f'번역이 비어 있는 칸 {gaps}개 — 다시 실행하세요.')
 
         def w(db):
             db.execute('delete from step_i18n where version_id=? and lang=?', (vid, lang))
@@ -267,7 +281,7 @@ def course_put(c, cid):
 
 @route('DELETE', r'/api/courses/(\d+)', 'manager')
 def course_del(c, cid):
-    many(lambda db: [db.execute('delete from course_items where course_id=?', (cid,)), db.execute('delete from courses where id=?', (cid,))])
+    many(lambda db: [db.execute(f'delete from {t} where course_id=?', (cid,)) for t in ('course_items', 'course_users')] + [db.execute('delete from courses where id=?', (cid,))])
     return {'ok': True}
 
 
@@ -275,7 +289,7 @@ def course_report_data(cid):
     k = need(one('select * from courses where id=?', (cid,)))
     items = q('select m.* from course_items i join manuals m on m.id=i.manual_id where i.course_id=? order by i.ord', (cid,))
     ids = [m['id'] for m in items]
-    users = q(f"select distinct u.id,u.name,u.dept,u.site from assigns a join users u on u.id=a.user_id where u.active=1 and a.manual_id in ({','.join('?' * len(ids)) or 'null'}) order by u.dept,u.name", tuple(ids))
+    users = q('select u.id,u.name,u.dept,u.site from course_users cu join users u on u.id=cu.user_id where u.active=1 and cu.course_id=? order by u.dept,u.name', (cid,))
     rows = []
     for u in users:
         st = [P.status_of(u['id'], m) for m in items]
@@ -455,6 +469,46 @@ def ff_path(p):
     return p.replace('\\', '/').replace(':', '\\:')
 
 
+def shape_px(W, H, r):
+    """원·화살표를 화면 크기 RGBA 바이트로 그린다(재생 화면 product.js 와 같은 모양). 외부 라이브러리 없이."""
+    px = bytearray(W * H * 4); t = max(3, H // 180); rgba = bytes.fromhex(r['color'][1:7]) + b'\xff'
+    X, Y, w, h = r['x'] * W, r['y'] * H, r['w'] * W, r['h'] * H
+
+    def fill(x0, x1, y0, y1, hit):  # ponytail: 픽셀마다 파이썬 판정, 도형 하나 1~2초. 느려지면 numpy
+        for j in range(max(0, int(y0)), min(H, int(y1) + 1)):
+            for i in range(max(0, int(x0)), min(W, int(x1) + 1)):
+                if hit(i, j):
+                    px[(j * W + i) * 4:(j * W + i) * 4 + 4] = rgba
+    if r['kind'] == 'circle':
+        cx, cy, rx, ry = X + w / 2, Y + h / 2, max(abs(w) / 2, 1), max(abs(h) / 2, 1)
+        fill(cx - rx - t, cx + rx + t, cy - ry - t, cy + ry + t, lambda i, j: abs(math.hypot((i - cx) / rx, (j - cy) / ry) - 1) * min(rx, ry) <= t / 2)
+    else:
+        L = math.hypot(w, h)
+        if L < 1:
+            return px
+        ux, uy = w / L, h / L; hl = min(L * 0.4, 6 * t); bx, by = X + w - ux * hl, Y + h - uy * hl
+        tri = [(X + w, Y + h), (bx - uy * hl * 0.6, by + ux * hl * 0.6), (bx + uy * hl * 0.6, by - ux * hl * 0.6)]
+
+        def cr(a, b, i, j):
+            return (b[0] - a[0]) * (j - a[1]) - (b[1] - a[1]) * (i - a[0])
+
+        def hit(i, j):
+            p = (i - X) * ux + (j - Y) * uy
+            if 0 <= p <= L - hl and abs((j - Y) * ux - (i - X) * uy) <= t / 2:
+                return True
+            s1, s2, s3 = cr(tri[0], tri[1], i, j), cr(tri[1], tri[2], i, j), cr(tri[2], tri[0], i, j)
+            return (s1 >= 0 and s2 >= 0 and s3 >= 0) or (s1 <= 0 and s2 <= 0 and s3 <= 0)
+        xs, ys = [X, *[a for a, _ in tri]], [Y, *[b for _, b in tri]]
+        fill(min(xs) - t, max(xs) + t, min(ys) - t, max(ys) + t, hit)
+    return px
+
+
+def write_png(path, W, H, px):
+    ch = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d) & 0xffffffff)
+    raw = b''.join(b'\x00' + px[y * W * 4:(y + 1) * W * 4] for y in range(H))
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 6, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw, 6)) + ch(b'IEND', b''))
+
+
 def export_job(vid, lang):
     key = 'export-' + lang
     tmp = os.path.join(VIDEOS, uuid.uuid4().hex); os.makedirs(tmp)
@@ -465,13 +519,17 @@ def export_job(vid, lang):
         def text(i, t, a, b, xexpr, yexpr, size, box):
             f = os.path.join(tmp, f'{i}.txt'); open(f, 'w', encoding='utf-8').write(t)
             fs.append(f"drawtext=fontfile='{ff_path(FONT)}':textfile='{ff_path(f)}':x={xexpr}:y={yexpr}:fontsize={size}:fontcolor=white:box=1:boxcolor={box}:boxborderw=8:enable='between(t,{a:.2f},{b:.2f})'")
-        n = 0
+        n = 0; pngs = []
+        p = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', os.path.join(VIDEOS, v['file'])], capture_output=True, text=True, timeout=60)
+        W, H = (int(z) for z in p.stdout.strip().split('x')[:2])
         for r in q('select start,end,title from steps where version_id=? order by ord', (vid,)):
             text(f's{n}', r['title'], r['start'], r['end'], '20', '20', 'h/22', '0x062540@0.85'); n += 1
         for r in q('select * from annotations where version_id=?', (vid,)):
             col = r['color'].replace('#', '0x')
             if r['kind'] == 'text':
                 text(f'a{n}', r['text'] or '', r['start'], r['end'], f'w*{r["x"]:.3f}', f'h*{r["y"]:.3f}', 'h/18', col + '@0.8')
+            elif r['kind'] in ('circle', 'arrow'):
+                f = os.path.join(tmp, f'a{n}.png'); write_png(f, W, H, shape_px(W, H, r)); pngs.append((f, r['start'], r['end']))
             else:
                 fs.append(f"drawbox=x=iw*{min(r['x'], r['x'] + r['w']):.3f}:y=ih*{min(r['y'], r['y'] + r['h']):.3f}:w=iw*{abs(r['w']):.3f}:h=ih*{abs(r['h']):.3f}:color={col}:t=6:enable='between(t,{r['start']:.2f},{r['end']:.2f})'")
             n += 1
@@ -481,12 +539,17 @@ def export_job(vid, lang):
         for i, r in enumerate(subs):
             text(f'u{i}', r['text'], r['start'], r['end'], '(w-text_w)/2', 'h-text_h-30', 'h/20', 'black@0.6')
         out = os.path.join(VIDEOS, f'{uuid.uuid4().hex}.mp4')
-        script = os.path.join(tmp, 'f.txt'); open(script, 'w', encoding='utf-8').write(','.join(fs) or 'null')
-        p = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(VIDEOS, v['file']), '-/vf', script, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
-                            '-c:a', 'copy', '-movflags', '+faststart', out], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4 * 3600)
-        if p.returncode and '-/vf' in p.stderr:  # 옛 ffmpeg(7 이하)
-            p = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(VIDEOS, v['file']), '-filter_script:v', script, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
-                                '-c:a', 'copy', '-movflags', '+faststart', out], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4 * 3600)
+        # 원·화살표 그림을 먼저 겹치고 글자를 그 위에 쓴다
+        g = ''.join(f"[o{i}][{i + 1}:v]overlay=shortest=1:enable='between(t,{a:.2f},{b:.2f})'[o{i + 1}];" for i, (_, a, b) in enumerate(pngs))
+        script = os.path.join(tmp, 'f.txt'); open(script, 'w', encoding='utf-8').write('[0:v]null[o0];' + g + f"[o{len(pngs)}]{','.join(fs) or 'null'}[vout]")
+        ins = [a for f, _, _ in pngs for a in ('-loop', '1', '-i', f)]
+
+        def ff(opt):
+            return subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(VIDEOS, v['file']), *ins, opt, script, '-map', '[vout]', '-map', '0:a?', '-shortest', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+                                   '-c:a', 'copy', '-movflags', '+faststart', out], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4 * 3600)
+        p = ff('-/filter_complex')
+        if p.returncode and '-/filter_complex' in p.stderr:  # 옛 ffmpeg(7 이하)
+            p = ff('-filter_complex_script')
         if p.returncode:
             raise RuntimeError(p.stderr[-300:])
         old = one('select file from exports where version_id=? and lang=?', (vid, lang))

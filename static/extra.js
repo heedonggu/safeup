@@ -117,7 +117,7 @@ const stepsTransBox = (m, v) => {
 
 const revisionBox = v => {
   const out = h('div', {}, empty('불러오는 중…'));
-  const K = k => k === 'steps' ? '단계' : k === 'annotations' ? '도형' : '자막 ' + (LANGS[k.slice(5)] || k.slice(5));
+  const K = k => k === 'steps' ? '단계' : k === 'quiz' ? '퀴즈' : k === 'annotations' ? '도형' : '자막 ' + (LANGS[k.slice(5)] || k.slice(5));
   const load = () => API(`versions/${v.id}/revisions`).then(r => put(out, r.rows.length ? table(['시각', '항목', '고친 사람', ''], r.rows.map(x => [x.created, K(x.kind), x.name || '',
     h('button', { class: 'btn ghost js-restore', onclick: act(async () => { if (!confirm('이 시점 내용으로 되돌릴까요? 지금 내용도 이력에 남습니다.')) return; await API(`revisions/${x.id}/restore`, 'POST', {}); toast('되돌렸습니다.'); R.edit(location.hash.split('/')[2]); }) }, '이 내용으로 되돌리기')])) : empty('고친 이력이 없습니다.')));
   load();

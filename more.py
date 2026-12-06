@@ -55,7 +55,7 @@ def image_get(c, name):
     if not os.path.isfile(p):
         raise E(404, '없음')
     if not role_ok(c.u, 'manager'):  # 근로자는 볼 수 있는 매뉴얼에 쓰인 그림만
-        ok = any(m['status'] == 'published' and P.in_scope(c.u, m) for m in q('select distinct m.* from steps s join versions v on v.id=s.version_id join manuals m on m.id=v.manual_id where s.image=?', (name,)))
+        ok = any(m['status'] == 'published' and P.in_scope(c.u, m) for m in q('select distinct m.* from steps s join versions v on v.id=s.version_id join manuals m on m.id=v.manual_id where s.image=? and v.id=m.current_version', (name,)))
         if not ok:
             raise E(404, '없음')
     c.h.send(200, open(p, 'rb').read(), {'jpg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}[name.rsplit('.', 1)[1]])

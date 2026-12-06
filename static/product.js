@@ -369,7 +369,8 @@ const stepsEditor = (m, v) => {
 };
 
 const ttsBox = (m, v) => {
-  const lang = sel(Object.entries(LANGS), 'ko', { class: 'js-tts-lang' }), st = h('p', { class: 'muted js-tts-state' }, m.narrations.length ? '만든 음성: ' + m.narrations.map(l => LANGS[l]).join(', ') : '');
+  const lang = sel(Object.entries(LANGS), 'ko', { class: 'js-tts-lang' }); API('langs').then(j => [...lang.options].forEach(o => j.voices.includes(o.value) || o.remove())).catch(() => {});
+  const st = h('p', { class: 'muted js-tts-state' }, m.narrations.length ? '만든 음성: ' + m.narrations.map(l => LANGS[l]).join(', ') : '');
   const run = replace => act(async () => {
     await API(`versions/${v.id}/tts`, 'POST', { lang: lang.value, replace });
     for (let i = 0; i < 900; i++) {
