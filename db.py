@@ -28,6 +28,7 @@ create table if not exists subs(id integer primary key, version_id int not null 
   start real, end real, text text, confirmed int default 0);
 create table if not exists subjobs(version_id int, lang text, state text, error text default '', primary key(version_id, lang));
 create table if not exists glossary(id integer primary key, term text unique, replace_with text);
+create table if not exists course_users(course_id int, user_id int, primary key(course_id, user_id));
 create table if not exists assigns(id integer primary key, manual_id int not null references manuals(id), user_id int not null references users(id),
   due text default '', created text default current_timestamp, unique(manual_id, user_id));
 create table if not exists views(user_id int, version_id int, pct real default 0, lang text default 'ko', updated text default current_timestamp,

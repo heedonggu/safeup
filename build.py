@@ -72,7 +72,7 @@ def faq_html(items):
 
 
 def case_card(c, r):
-    cid, t, ind, sz, th = c
+    cid, t, ind, sz, th = c[:5]
     return (f'<li class="card js-case-item js-pagination-contents-item" data-industry="{ind}" data-size="{sz}" data-theme="{th}">'
             f'<a href="{r}case/{cid}.html"><span class="tags"><b>{INDUSTRIES[ind]}</b><b>{SIZES[sz]}</b><b>{THEMES[th]}</b></span><strong>{e(t)}</strong></a></li>')
 
@@ -150,9 +150,12 @@ def build():
     page('case/index.html', '도입 사례', hero('도입 사례', '현재 공개된 도입 사례가 없습니다. 사례가 생기면 이곳에 올립니다.', False, '../') +
          (f'<section class="sec"><div class="wrap"><div class="flts">{filt}{RESET}</div>{EMPTY}<ul class="grid js-pagination-contents-list js-case-list">{cards}</ul>{PAG}</div></section>'.replace('href="case/', 'href="') if CASES
           else '<section class="sec"><div class="wrap"><p class="empty">아직 공개된 도입 사례가 없습니다. <a href="../contact.html">문의하기</a>로 시연을 요청할 수 있습니다.</p></div></section>'))
-    for cid, t, ind, sz, th in CASES:
+    for cid, t, ind, sz, th, *body in CASES:
+        if len(body) != 3 or not all(str(v).strip() for v in body):
+            raise SystemExit(f'도입 사례 {cid}: 과제·도입 과정·결과를 실제 내용으로 채워야 합니다(빈 양식은 공개하지 않음).')
+        secs = ''.join(f'<h2>{k}</h2><p>{e(v)}</p>' for k, v in zip(('과제', '도입 과정', '결과'), body))
         b = (hero(t, f'{INDUSTRIES[ind]} · {SIZES[sz]} · {THEMES[th]}', False, '../') +
-             f'<section class="sec"><div class="wrap"><p>이 페이지는 사례 양식 샘플입니다. 과제, 도입 과정, 결과를 실제 내용으로 채웁니다.</p><p><a href="index.html">← 목록으로</a></p></div></section>' + cta('../'))
+             f'<section class="sec"><div class="wrap">{secs}<p><a href="index.html">← 목록으로</a></p></div></section>' + cta('../'))
         page(f'case/{cid}.html', t, b)
     # 문의
     ct = form('contact', field('company', '회사명') + field('name', '이름') + field('email', '이메일', 'email') + field('phone', '전화번호', 'tel', False) +

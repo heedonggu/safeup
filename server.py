@@ -184,8 +184,10 @@ class H(BaseHTTPRequestHandler):
             me = self.user()
             if not more.ip_allowed(self.ip()):
                 return self.send(403, {'error': '허용되지 않은 접속 위치입니다.'})
-            if not me or not product.role_ok(me, 'manager'):
+            if not me:
                 return self.send(401, {'error': 'unauthorized'})
+            if not product.role_ok(me, 'manager'):
+                return self.send(403, {'error': '권한이 없습니다.'})
             k = parse_qs(u.query).get('kind', [''])[0]
             rows = q('select id,created,kind,data,status from leads' + (' where kind=?' if k else '') + ' order by id desc limit 1000', (k,) if k else ())
             leads = [dict(r, data=json.loads(r['data'])) for r in rows]
@@ -348,8 +350,10 @@ class H(BaseHTTPRequestHandler):
             me = self.user()
             if not more.ip_allowed(self.ip()):
                 return self.send(403, {'error': '허용되지 않은 접속 위치입니다.'})
-            if not me or not product.role_ok(me, 'manager'):
+            if not me:
                 return self.send(401, {'error': 'unauthorized'})
+            if not product.role_ok(me, 'manager'):
+                return self.send(403, {'error': '권한이 없습니다.'})
             if d.get('status') not in ('new', 'done'):
                 return self.send(400, {'error': '잘못된 상태입니다.'})
             x('update leads set status=? where id=?', (d['status'], int(m[1])))

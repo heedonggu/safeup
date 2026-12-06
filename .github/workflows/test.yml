@@ -19,3 +19,4 @@ jobs:
       - run: python tests/test_oauth.py
       - run: python tests/test_product.py --no-ai
       - run: python tests/test_extra.py --no-ai
+      - run: python tests/test_gaps.py
