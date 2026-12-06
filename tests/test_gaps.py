@@ -68,6 +68,10 @@ if extra.FONT and shutil.which('ffmpeg'):
     assert not (r > 180 and g < 90 and b < 90), ('circle corner should be empty', r, g, b)
     r, g, b = px(.75, .75)  # 화살표 대각선 중간
     assert g > 180 and r < 90 and b < 90, ('arrow line', r, g, b)
+
+    def dur(f):
+        return float(subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration', '-of', 'csv=p=0', f], capture_output=True, text=True).stdout.strip())
+    assert abs(dur(out) - dur(os.path.join(product.VIDEOS, 's.mp4'))) < 0.2, 'export keeps full length'
 else:
     print('skip export check (no font/ffmpeg)')
 print('PASS gaps')

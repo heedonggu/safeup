@@ -91,7 +91,7 @@ P.voice_for = lambda lang: voice_for(lang)
 
 @route('GET', r'/api/langs')
 def langs(c):
-    return {'langs': P.LANGS, 'voices': sorted(set(M.VOICES) | set(LOCALES))}
+    return {'langs': P.LANGS, 'voices': sorted(l for l in set(M.VOICES) | set(LOCALES) if voice_for(l))}
 
 
 # ---------- 개정 이력: 덮어쓰기 전 내용을 남기고 되돌린다 ----------
@@ -170,8 +170,9 @@ def steps_trans_job(vid, lang):
                 d = got.get(it['i']) or {f: (ollama(f'Translate into {P.LANGS[lang]}. Output only the translation.\n\n{it[f]}').strip() if it[f].strip() else '') for f in ('title', 'note', 'warn')}
                 out[it['i']] = d
         rows = [(vid, r['ord'], lang, str(out[r['ord']].get('title') or '')[:200], str(out[r['ord']].get('note') or '')[:4000], str(out[r['ord']].get('warn') or '')[:500]) for r in src]
-        title = str(out[-1].get('title') or m['title'])[:200]
+        title = str(out[-1].get('title') or '')[:200]
         gaps = sum(1 for r, t in zip(src, rows) for f, k in (('title', 3), ('note', 4), ('warn', 5)) if (r[f] or '').strip() and not t[k].strip())
+        gaps += bool(m['title'].strip() and not str(out[-1].get('title') or '').strip())
         if gaps:  # 빠진 칸을 빈 글로 저장하지 않는다
             raise RuntimeError(f'번역이 비어 있는 칸 {gaps}개 — 다시 실행하세요.')
 
@@ -283,6 +284,12 @@ def course_put(c, cid):
 def course_del(c, cid):
     many(lambda db: [db.execute(f'delete from {t} where course_id=?', (cid,)) for t in ('course_items', 'course_users')] + [db.execute('delete from courses where id=?', (cid,))])
     return {'ok': True}
+
+
+if not one('select 1 x from course_users'):  # 과정 등록을 따로 두기 전 데이터
+    x('''insert or ignore into course_users select i.course_id, a.user_id from course_items i join manuals m on m.id=i.manual_id and m.status='published'
+         join assigns a on a.manual_id=i.manual_id group by i.course_id, a.user_id
+         having count(*) = (select count(*) from course_items i2 join manuals m2 on m2.id=i2.manual_id and m2.status='published' where i2.course_id=i.course_id)''')
 
 
 def course_report_data(cid):
@@ -545,7 +552,7 @@ def export_job(vid, lang):
         ins = [a for f, _, _ in pngs for a in ('-loop', '1', '-i', f)]
 
         def ff(opt):
-            return subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(VIDEOS, v['file']), *ins, opt, script, '-map', '[vout]', '-map', '0:a?', '-shortest', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+            return subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', os.path.join(VIDEOS, v['file']), *ins, opt, script, '-map', '[vout]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
                                    '-c:a', 'copy', '-movflags', '+faststart', out], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=4 * 3600)
         p = ff('-/filter_complex')
         if p.returncode and '-/filter_complex' in p.stderr:  # 옛 ffmpeg(7 이하)

@@ -540,6 +540,7 @@ def asr_job(vid):
         def w(db):
             db.execute("delete from subs where version_id=? and lang='ko'", (vid,))
             db.executemany("insert into subs(version_id,lang,ord,start,end,text) values(?,'ko',?,?,?,?)", [(vid, i, g['start'], g['end'], glossed(g['text'])) for i, g in enumerate(segs)])
+            db.execute("update narrations set stale=1 where version_id=? and lang='ko'", (vid,))
         many(w); job(vid, 'ko', 'done')
     except Exception as ex:
         job(vid, 'ko', 'failed', ex)
@@ -570,6 +571,7 @@ def trans_job(vid, lang):
         def w(db):
             db.execute('delete from subs where version_id=? and lang=?', (vid, lang))
             db.executemany('insert into subs(version_id,lang,ord,start,end,text) values(?,?,?,?,?,?)', rows)
+            db.execute('update narrations set stale=1 where version_id=? and lang=?', (vid, lang))
         many(w); job(vid, lang, 'done')
     except Exception as ex:
         job(vid, lang, 'failed', ex)
