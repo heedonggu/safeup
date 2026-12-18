@@ -157,10 +157,44 @@ try:
     a.j(f'/api/manuals/{dm}', {'status': 'published'}, 'PUT', want=400)
     a.j(f'/api/manuals/{dm}/approval', {'approver_ids': [uid['mgr']]})
     ap = m_.j('/api/approvals')['rows'][0]; ok(m_.j(f"/api/approvals/{ap['id']}", {'ok': True})['published'], 'approved publishes')
-    a.j('/api/settings/policy', {'approval_required': False}, 'PUT')
+    # 12-1 승인 뒤에 내용을 바꾸면 어느 경로든 공개가 내려가고 다시 승인받아야 한다
+    cv = a.j(f'/api/manuals/{dm}')['current_version']
+
+    def approved():
+        a.j(f'/api/manuals/{dm}/approval', {'approver_ids': [uid['mgr']]})
+        ok(m_.j(f"/api/approvals/{m_.j('/api/approvals')['rows'][0]['id']}", {'ok': True})['published'], 'publish again')
+    for path, body in [(f'/api/versions/{cv}/steps', {'steps': [{'title': '몰래 고친 단계'}]}), (f'/api/versions/{cv}/steps/i18n', {'lang': 'vi', 'steps': [{'title': 'x'}]}),
+                       (f'/api/manuals/{dm}/quiz', {'quiz': [{'question': '?', 'options': ['가', '나'], 'answer': 0}]}), (f'/api/manuals/{dm}', {'title': '바꾼 제목'})]:
+        ok(a.j(f'/api/manuals/{dm}')['status'] == 'published', f'published before {path}')
+        a.j(path, body, 'PUT'); ok(a.j(f'/api/manuals/{dm}')['status'] == 'review', f'edit revokes approval {path}')
+        w1.j(f'/api/manuals/{dm}', want=404); a.j(f'/api/manuals/{dm}', {'status': 'published'}, 'PUT', want=400)
+        approved()
+    # 승인 대기 중에 고치면 그 승인 요청은 취소된다
+    a.j(f'/api/manuals/{dm}/approval', {'approver_ids': [uid['mgr']]}); a.j(f'/api/versions/{cv}/steps', {'steps': [{'title': '다시 고침'}]}, 'PUT')
+    ok(m_.j('/api/approvals')['rows'] == [], 'pending approval cancelled by edit'); approved()
+    # 영상의 새 판(현재 버전 교체)도 내린다: 설명 음성 교체
+    a.j('/api/settings/policy', {'approval_required': False}, 'PUT'); a.j(f'/api/manuals/{mid}', {'status': 'published'}, 'PUT'); a.j('/api/settings/policy', {'approval_required': True}, 'PUT')
+    nv = a.j(f'/api/versions/{vid}/voiceover', raw=open(os.path.join(B, 'tests', 'fixtures', 'sample.mp4'), 'rb').read())['version_id']
+    ok(a.j(f'/api/manuals/{mid}')['status'] == 'review', 'voiceover needs approval')
+    for _ in range(900):  # 받아쓰기가 끝나야 이후 시험과 섞이지 않는다
+        if not any(x['state'] == 'running' for x in a.j(f'/api/versions/{nv}/status')['jobs']):
+            break
+        time.sleep(1)
+    a.j('/api/settings/policy', {'approval_required': False}, 'PUT'); a.j(f'/api/manuals/{mid}', {'status': 'published'}, 'PUT')
+    # 12-2 근로자는 배포된 버전만, 이전 버전 번호로는 못 본다
+    w1.j(f'/api/versions/{nv}/steps'); w1.j(f'/api/versions/{vid}/steps', want=404); w1.j(f'/api/versions/{vid}/video', want=404); a.j(f'/api/versions/{vid}/steps')
+    # 12-3 내 IP가 빠진 목록은 거절하고 기존 제한을 지킨다
+    a.j('/api/settings/security', {'allowed_ips': '127.0.0.0/8'}, 'PUT'); a.j('/api/settings/security', {'allowed_ips': '10.9.9.9'}, 'PUT', want=400)
+    ok(a.j('/api/settings/security')['allowed_ips'] == '127.0.0.0/8', 'ip rules kept on reject'); a.j('/api/settings/security', {'allowed_ips': ''}, 'PUT')
+    # 12-4 스킬 편집 응답에 연결 매뉴얼이 있다, 낡은 음성은 직접 주소로도 안 준다
+    sk = a.j('/api/skills', {'name': '연결', 'manual_ids': [dm]})['id']; ok([k['manual_ids'] for k in a.j('/api/skills/matrix')['skills'] if k['id'] == sk] == [[dm]], 'matrix keeps manual ids'); a.j(f'/api/skills/{sk}', method='DELETE')
+    db.execute("insert or replace into narrations(version_id,lang,file,stale) values(?,?,?,1)", (nv, 'ko', 'x.m4a')); db.commit(); a.j(f'/api/versions/{nv}/narration', want=404)
     # 13 세부 권한: 관리자에게서 매뉴얼 편집·보고서를 막는다
     a.j(f"/api/users/{uid['mgr']}/perms", {'denied': ['manual_edit', 'reports']}, 'PUT')
     m_.j('/api/manuals', {'title': 'x'}, want=403); m_.j('/api/usage', want=403); m_.j('/api/report.pdf', want=403)
+    m_.j('/api/courses', {'title': 'x', 'manual_ids': [mid]}, want=403); m_.j(f'/api/courses/{cid}', {'manual_ids': [mid]}, 'PUT', want=403); m_.j(f'/api/courses/{cid}', method='DELETE', want=403)
+    m_.j('/api/skills/matrix', want=403); m_.j('/api/skills/matrix.xlsx', want=403); m_.j(f"/api/skills/user/{uid['w1']}", want=403); m_.j('/api/skills/me')
+    m_.j(f'/api/versions/{nv}/progress', {'pct': 10})
     m_.j('/api/manuals'); m_.j('/api/approvals')
     a.j(f"/api/users/{uid['mgr']}/perms", {'denied': []}, 'PUT'); m_.j('/api/usage')
     # 14 도입 관리
